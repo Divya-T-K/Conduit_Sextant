@@ -1,0 +1,13 @@
+{
+  "name": "conduit-sextant-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automated browser checks for the Conduit Sextant game",
+  "scripts": {
+    "test": "node full.js",
+    "fairness": "node fair.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.47.0"
+  }
+}
