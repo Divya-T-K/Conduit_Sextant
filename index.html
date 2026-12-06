@@ -2297,3 +2297,74 @@ function addBtn(parent, label, cls, fn) {
   b.className = 'btn' + (cls ? ' ' + cls : ''); b.textContent = label;
   wireButton(b, fn); parent.appendChild(b);
 }
+/** Buttons never take focus (so Space/Enter can't re-trigger them) and play a click. */
+function wireButton(el, fn) {
+  el.addEventListener('mousedown', e => e.preventDefault());
+  el.addEventListener('click', e => { AudioFX.init(); AudioFX.sfx.click(); el.blur(); fn(e); });
+}
+function refreshSelect() {
+  const done = save.done || {};
+  [0, 1].forEach(i => {
+    const d = done[LEVELS[i].id], el = $('best' + i);
+    if (d) { el.textContent = '✓ COMPLETED · best safety ' + d.safety + ' · ' + d.time + 's'; el.classList.remove('none'); }
+    else { el.textContent = 'NOT YET CHARTED'; el.classList.add('none'); }
+  });
+}
+wireButton($('btnStart'), () => startLevel(0));
+wireButton($('btnSelect'), () => showTitleScreen('select'));
+wireButton($('btnBack'), () => showTitleScreen('title'));
+wireButton($('card0'), () => startLevel(0));
+wireButton($('card1'), () => startLevel(1));
+wireButton($('btnResume'), resumeGame);
+wireButton($('btnPauseRestart'), () => { if (game.state === STATE.PAUSED) { AudioFX.resume(); restartLevel(); } });
+wireButton($('btnPauseMenu'), () => { AudioFX.resume(); goToSelect(); });
+wireButton($('btnPause'), () => { if (game.state === STATE.PLAYING) pauseGame(); else resumeGame(); });
+wireButton($('btnRestart'), () => { if (game.state === STATE.PAUSED) AudioFX.resume(); restartLevel(); });
+wireButton($('btnMute'), toggleMute);
+wireButton($('btnMenu'), () => { if (game.state === STATE.PAUSED) AudioFX.resume(); goToSelect(); });
+wireButton($('btnRetry'), restartLevel);
+wireButton($('btnLoseMenu'), goToSelect);
+
+/* =====================================================================
+   14. RESPONSIVE SCALING & MAIN LOOP
+   ===================================================================== */
+function resize() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const ox = (window.innerWidth - W * s) / 2, oy = (window.innerHeight - H * s) / 2;
+  wrap.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
+  const k = clamp(s * (window.devicePixelRatio || 1), 1, 2.5);
+  if (Math.abs(k - RES) > 0.01) {
+    RES = k;
+    canvas.width = Math.round(W * RES); canvas.height = Math.round(H * RES);
+    renderBackground();
+    if (game.L) renderStatic();
+  }
+}
+window.addEventListener('resize', resize);
+
+let lastTime = performance.now();
+let frameDt = 0;
+/** requestAnimationFrame loop with clamped delta time. */
+function frame(now) {
+  let dt = (now - lastTime) / 1000; lastTime = now;
+  if (!(dt > 0)) dt = 0; if (dt > 0.05) dt = 0.05;
+  frameDt = dt;
+  if (game.state === STATE.PLAYING && game.L) updateLevel(dt);
+  if (game.state === STATE.TITLE) game.titleTime += dt;
+  render();
+  pressed.clear();
+  requestAnimationFrame(frame);
+}
+
+// boot
+if (save.muted) { AudioFX.setMuted(true); $('btnMute').textContent = '✕ MUTED'; $('btnMute').classList.add('on'); }
+resize();
+setState(STATE.TITLE);
+requestAnimationFrame(frame);
+
+// Read-only hooks for automated QA (no effect on play).
+window.ConduitSextant = { game, LEVELS, STATE, shoalPos, hazardClock, isSolid, beginLevel, restartLevel, audioVoices: () => AudioFX.liveCount() };
+})();
+</script>
+</body>
+</html>
