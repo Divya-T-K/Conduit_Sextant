@@ -988,3 +988,101 @@ function damage(amount, src) {
   showMsg(src === 'surge' ? 'Voltage surge! Wait on safe plating until the arc dies down.' : 'Shoal impact! Watch the amber warnings before crossing.', COL.red, 2);
   if (L.safety <= 0) triggerEnd('lose', src === 'surge' ? 'Your suit overloaded in an arcing voltage surge.' : 'You were crushed by a moving shoal.');
 }
+
+/** Lightweight energy tokens: pickup, wind push, falling off unguarded ledges. */
+function updateTokens(dt) {
+  const L = game.L, p = L.player;
+  for (const tk of L.tokens) {
+    if (tk.state === 'rest') {
+      if (Math.hypot(p.x - tk.x, p.y - tk.y) < 26) {
+        tk.state = 'held'; L.tokensHeld++;
+        AudioFX.sfx.token();
+        floatText(tk.x, tk.y - 20, '+1 TOKEN SECURED', COL.cyan, 14);
+        spawnRing(tk.x, tk.y, COL.cyan, 14);
+        continue;
+      }
+      tk.pushed = Math.max(0, tk.pushed - dt);
+      for (const w of L.winds) {
+        if (w.state !== 'gust' || tk.x < w.x || tk.x > w.x + w.w || tk.y < w.y || tk.y > w.y + w.h) continue;
+        const nx = tk.x + w.dx * w.push * w.intensity * dt, ny = tk.y + w.dy * w.push * w.intensity * dt;
+        const cell = cellAt(Math.floor((nx - OX) / T), Math.floor((ny - OY) / T));
+        if (cell && (cell.t === TILE.WALL || cell.t === TILE.CONDUIT || cell.t === TILE.SEXTANT)) continue; // guarded edge
+        tk.x = nx; tk.y = ny; tk.pushed = 0.3;
+      }
+      const under = cellAt(Math.floor((tk.x - OX) / T), Math.floor((tk.y - OY) / T));
+      if (under && (under.t === TILE.PIT || under.t === TILE.WATER || under.t === TILE.LANE)) {
+        tk.state = 'falling'; tk.fall = 0;
+        AudioFX.sfx.tokenLost();
+      }
+    } else if (tk.state === 'falling') {
+      tk.fall += dt;
+      if (tk.fall >= 0.75) {
+        tk.state = 'lost'; L.tokensLost++;
+        floatText(tk.x, tk.y - 16, 'TOKEN LOST', COL.red, 14);
+        showMsg('An energy token fell from an unguarded ledge!', COL.red, 2);
+        if (L.tokensLost >= L.tokens.length && L.tokens.length > 0) triggerEnd('lose', 'All energy tokens were lost to the wind.');
+      }
+    }
+  }
+}
+
+/** Exit gate: opens when the level's conditions are met; reaching it wins. */
+function updateExit(dt) {
+  const L = game.L, p = L.player;
+  const allLanes = L.laneIds.every(id => L.lanes[id]);
+  const open = allLanes && L.tokensHeld >= L.def.tokensRequired;
+  if (open && !L.exitOpen) {
+    AudioFX.sfx.gate();
+    floatText(tileX(L.exitC), tileY(L.exitR) - 6, 'EXIT GATE OPEN', COL.green, 15);
+  }
+  L.exitOpen = open;
+  L.exitAnim = clamp(L.exitAnim + (open ? dt : -dt) * 1.6, 0, 1);
+  const ex = tileX(L.exitC), ey = tileY(L.exitR);
+  const near = Math.hypot(p.x - (ex + T / 2), p.y - (ey + T / 2));
+  if (!open && near < 70 && L.exitMsgCd <= 0) {
+    L.exitMsgCd = 2.5;
+    let why = 'Exit sealed — ';
+    const missing = L.laneIds.filter(id => !L.lanes[id]);
+    if (missing.length) why += 'activate Lane ' + missing.join(' & ') + ' first.';
+    else why += 'carry at least ' + L.def.tokensRequired + ' energy token to power the gate.';
+    showMsg(why, COL.amber, 2.4);
+  }
+  if (open && rectsOverlap(p.x - HALF_W, p.y - HALF_H, HALF_W * 2, HALF_H * 2, ex + 12, ey + 10, T - 12, T - 20)) triggerEnd('win');
+  // remember having crossed the final channel (for objectives / tutorial)
+  const lastLane = L.laneRect[L.laneIds[L.laneIds.length - 1]];
+  if (lastLane && p.x - HALF_W > lastLane.x + lastLane.w) L.crossed = true;
+}
+
+/** Level 1 tutorial: advances when the player performs each step. */
+function updateTutorial(dt) {
+  const L = game.L;
+  if (!L.def.tutorial) return;
+  L.tutT += dt;
+  const done = [
+    () => L.tutT > 2.6 || L.player.moved > 60,
+    () => L.player.moved > 110,
+    () => L.panelEver,
+    () => L.rotated,
+    () => L.assemblies[0].mirrors.every(m => isAligned(L.assemblies[0], m)) || L.lanes[1],
+    () => L.lanes[1],
+    () => L.crossed,
+    () => false
+  ];
+  let changed = false;
+  while (L.tutStep < done.length - 1 && done[L.tutStep]()) { L.tutStep++; L.tutT = 99; changed = true; }
+  if (changed) { L.tutFlash = 0.6; AudioFX.sfx.tutorial(); }
+}
+
+function updateParticles(dt) {
+  for (const p of parts) {
+    if (!p.a) continue;
+    p.life -= dt; if (p.life <= 0) { p.a = false; continue; }
+    const d = p.drag ? Math.pow(1 / (1 + p.drag), dt) : 1;
+    p.vx *= d; p.vy *= d; p.x += p.vx * dt; p.y += p.vy * dt;
+  }
+  for (const f of floats) { if (!f.a) continue; f.life -= dt; f.y -= 26 * dt; if (f.life <= 0) f.a = false; }
+}
+function spawnRing(x, y, color, n) {
+  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; spawn(x, y, Math.cos(a) * 90, Math.sin(a) * 90, 0.5, 2, color, 0, 3); }
+}
+function showMsg(text, color, t) { const m = game.L.msg; m.text = text; m.color = color || COL.text; m.t = t || 2; }
