@@ -714,3 +714,91 @@ function shoalHitsLane(s, x, y) {
   const R = game.L.laneRect[s.lane];
   return R && circleRect(x, y, s.r + 6, R.x, R.y - 4, R.w, R.h + 8);
 }
+
+/* =====================================================================
+   9. UPDATE — gameplay systems
+   ===================================================================== */
+function updateLevel(dt) {
+  const L = game.L;
+  L.time += dt;
+  L.interactCd = Math.max(0, L.interactCd - dt);
+  L.shake = Math.max(0, L.shake - dt);
+  L.flash = Math.max(0, L.flash - dt * 1.8);
+  L.msg.t -= dt; L.banner.t -= dt; L.rotSoundCd -= dt; L.exitMsgCd -= dt; L.tutFlash = Math.max(0, L.tutFlash - dt);
+  if (L.ending) {
+    L.ending.t += dt;
+    updateAssemblies(dt);
+    updateHazards(dt, false);
+    updateParticles(dt);
+    if (L.ending.t >= END_DELAY) finishLevel();
+    return;
+  }
+  if (L.panel.open) updatePanel(dt); else handleInteractKeys();
+  updatePlayer(dt);
+  updateAssemblies(dt);
+  updateHazards(dt, true);
+  updateTokens(dt);
+  updateExit(dt);
+  updateTutorial(dt);
+  updateParticles(dt);
+}
+
+/** Player movement, walking animation, knockback and invulnerability. */
+function updatePlayer(dt) {
+  const L = game.L, p = L.player;
+  let ix = 0, iy = 0;
+  if (!L.panel.open) {
+    if (keys.KeyA || keys.ArrowLeft) ix -= 1;
+    if (keys.KeyD || keys.ArrowRight) ix += 1;
+    if (keys.KeyW || keys.ArrowUp) iy -= 1;
+    if (keys.KeyS || keys.ArrowDown) iy += 1;
+  }
+  if (ix !== 0 && iy !== 0) { ix *= 0.7071; iy *= 0.7071; }
+  p.moving = ix !== 0 || iy !== 0;
+  if (ix !== 0) p.face = ix > 0 ? 1 : -1;
+  const ox = p.x, oy = p.y;
+  moveAxis(p, ix * PLAYER_SPEED * dt + p.kx * dt, 0);
+  moveAxis(p, 0, iy * PLAYER_SPEED * dt + p.ky * dt);
+  const moved = Math.hypot(p.x - ox, p.y - oy);
+  p.moved += moved;
+  if (p.moving && moved > 0.01) p.walk += dt * 11; else p.walk = 0;
+  const kd = Math.pow(0.02, dt);       // knockback decays quickly
+  p.kx *= kd; p.ky *= kd;
+  p.inv = Math.max(0, p.inv - dt);
+}
+
+/** E / Space near an assembly opens the sextant panel (edge-triggered + cooldown). */
+function handleInteractKeys() {
+  const L = game.L;
+  const want = wasPressed('KeyE') | wasPressed('Space') | wasPressed('Enter');
+  // Keep the HUD "selected assembly" on the nearest one.
+  const n = nearestAssembly();
+  if (n.i >= 0 && n.d <= INTERACT_RANGE) L.selectedAsm = n.i;
+  if (!want || L.interactCd > 0) return;
+  L.interactCd = 0.25;
+  if (n.i >= 0 && n.d <= INTERACT_RANGE) openPanel(n.i);
+  else showMsg('Nothing in reach — move next to a sextant assembly.', COL.amber, 1.6);
+}
+function nearestAssembly() {
+  const L = game.L, p = L.player;
+  let best = -1, bd = 1e9;
+  for (let i = 0; i < L.assemblies.length; i++) {
+    const a = L.assemblies[i], d = Math.hypot(p.x - a.cx, p.y - a.cy);
+    if (d < bd) { bd = d; best = i; }
+  }
+  return { i: best, d: bd };
+}
+function openPanel(i) {
+  const L = game.L, P = L.panel, a = L.assemblies[i];
+  P.open = true; P.asm = i; P.hold = 0; P.drag = false;
+  P.sel = Math.max(0, a.mirrors.findIndex(m => !isAligned(a, m)));
+  L.selectedAsm = i; L.panelEver = true; L.interactCd = 0.25;
+  AudioFX.sfx.click();
+}
+function closePanel() {
+  const L = game.L; if (!L || !L.panel.open) return;
+  L.panel.open = false; L.panel.drag = false; L.interactCd = 0.2;
+  AudioFX.sfx.click();
+}
+const isAligned = (a, m) => Math.abs(m.angle - m.target) <= a.tol + 1e-6;
+function alignedCount(a) { let n = 0; for (const m of a.mirrors) if (isAligned(a, m)) n++; return n; }
