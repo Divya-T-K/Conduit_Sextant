@@ -2025,3 +2025,94 @@ function drawSextantPanel(t) {
     ctx.fillText('M' + (i + 1) + ' · TARGET ' + m.target + '° · Δ' + (dv > 0 ? '+' : '') + dv + '°', c.x, c.y + 42);
     if (sel) { ctx.fillStyle = COL.cyan; ctx.font = '700 9px ' + MONO; ctx.fillText('▲ SELECTED', c.x, c.y - DIAL_R - 20); }
   }
+  // alignment progress & status
+  const n = alignedCount(a);
+  const by = PANEL.y + 236;
+  ctx.fillStyle = '#0a1020'; rr(ctx, PANEL.x + 20, by, PANEL.w - 40, 10, 4); ctx.fill();
+  ctx.fillStyle = a.active ? COL.cyan : n === 3 ? COL.green : COL.violet; rr(ctx, PANEL.x + 20, by, (PANEL.w - 40) * n / 3, 10, 4); ctx.fill();
+  ctx.font = '800 13px ' + FONT; ctx.textAlign = 'center';
+  let status, sc;
+  if (a.active) { status = 'ALIGNMENT COMPLETE · LANE ' + a.lane + ' ACTIVE' + (L.def.lanesLock ? ' (LOCKED)' : ' · E TO DEACTIVATE'); sc = COL.cyan; }
+  else if (a.fail > 0) { status = 'ALIGNMENT INCORRECT — ' + (3 - n) + ' MIRROR(S) OFF TARGET'; sc = COL.red; }
+  else if (n === 3) { status = 'ALIGNMENT COMPLETE — PRESS E TO ACTIVATE THE PLASMA CONDUIT'; sc = COL.green; }
+  else { status = 'ALIGNMENT ' + n + '/3 · TOLERANCE ±' + a.tol + '°'; sc = COL.amber; }
+  ctx.fillStyle = sc; ctx.fillText(status, PANEL.x + PANEL.w / 2, by + 30);
+  // buttons
+  PBTN.act.label = a.active ? (L.def.lanesLock ? 'LANE LOCKED' : 'DEACTIVATE (E)') : 'ACTIVATE (E)';
+  for (const k in PBTN) {
+    const b = PBTN[k], hover = mouse.inside && inBtn(b, mouse.x, mouse.y);
+    ctx.fillStyle = hover ? 'rgba(56,242,255,.22)' : 'rgba(20,30,56,.9)'; rr(ctx, b.x, b.y, b.w, b.h, 6); ctx.fill();
+    ctx.strokeStyle = k === 'act' ? (a.active ? COL.amber : n === 3 ? COL.green : COL.violet) : 'rgba(90,120,170,.8)'; ctx.lineWidth = hover ? 2 : 1; ctx.stroke();
+    ctx.fillStyle = '#e6f6ff'; ctx.font = '700 12px ' + FONT; ctx.textAlign = 'center'; ctx.fillText(b.label, b.x + b.w / 2, b.y + 22);
+  }
+}
+
+/* ---------------- Title scene ---------------- */
+function renderTitleScene() {
+  const t = game.titleTime;
+  drawBackground(-BG_PAD + Math.sin(t * 0.1) * 40, -BG_PAD + Math.cos(t * 0.13) * 20, -BG_PAD + Math.sin(t * 0.1) * 90, -BG_PAD + Math.cos(t * 0.13) * 40, t);
+  ctx.fillStyle = 'rgba(3,5,12,.35)'; ctx.fillRect(0, 0, W, H);
+  // giant rotating sextant emblem
+  const cx = W / 2, cy = 330;
+  ctx.save(); ctx.translate(cx, cy); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) {
+    ctx.save(); ctx.rotate(t * (0.1 + i * 0.07) * (i % 2 ? -1 : 1));
+    ctx.strokeStyle = i === 1 ? 'rgba(155,92,255,.25)' : 'rgba(56,242,255,.2)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 170 + i * 46, 0, Math.PI * 1.4); ctx.stroke();
+    for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2; ctx.beginPath(); ctx.moveTo(Math.cos(a) * (165 + i * 46), Math.sin(a) * (165 + i * 46)); ctx.lineTo(Math.cos(a) * (175 + i * 46), Math.sin(a) * (175 + i * 46)); ctx.stroke(); }
+    ctx.restore();
+  }
+  const beam = Math.sin(t * 0.8) * 0.5 + 0.5;
+  ctx.strokeStyle = 'rgba(56,242,255,' + (0.15 + beam * 0.25).toFixed(3) + ')'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(-420, 160); ctx.lineTo(-120, 40); ctx.lineTo(140, 90); ctx.lineTo(430, -20); ctx.stroke();
+  ctx.restore(); ctx.globalCompositeOperation = 'source-over';
+  // water strip at the bottom
+  for (let i = 0; i < 4; i++) {
+    ctx.strokeStyle = 'rgba(80,180,255,' + (0.10 + i * 0.03) + ')'; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let x = 0; x <= W; x += 16) { const y = 520 + i * 18 + Math.sin(t * 1.4 + x * 0.02 + i) * 4; if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+    ctx.stroke();
+  }
+  drawExplorer(ctx, 160 + Math.sin(t * 0.4) * 6, 492, 1, t * 8, true, t);
+}
+
+/* =====================================================================
+   12. INPUT
+   ===================================================================== */
+const keys = Object.create(null);
+const pressed = new Set();       // edge-triggered presses, cleared every frame
+const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab']);
+function wasPressed(code) { if (pressed.has(code)) { pressed.delete(code); return true; } return false; }
+const mouse = { x: 0, y: 0, inside: false, down: false };
+
+window.addEventListener('keydown', e => {
+  AudioFX.init();
+  if (GAME_KEYS.has(e.code) || (e.code === 'Enter' && game.state !== STATE.TITLE)) e.preventDefault();
+  if (!e.repeat) {
+    const st = game.state;
+    if (e.code === 'KeyM') { toggleMute(); return; }
+    if (st === STATE.PLAYING) {
+      if (e.code === 'KeyP') { pauseGame(); return; }
+      if (e.code === 'Escape') { if (game.L.panel.open) closePanel(); else pauseGame(); return; }
+      if (e.code === 'KeyR') { restartLevel(); return; }
+    } else if (st === STATE.PAUSED) {
+      if (e.code === 'KeyP' || e.code === 'Escape') { resumeGame(); return; }
+      if (e.code === 'KeyR') { restartLevel(); return; }
+    } else if (st === STATE.WIN || st === STATE.LOSE) {
+      if (e.code === 'KeyR') { restartLevel(); return; }
+      if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); primaryEndAction(); return; }
+    } else if (st === STATE.TITLE) {
+      if ((e.code === 'Enter' || e.code === 'Space') && game.screen === 'title') { e.preventDefault(); startLevel(0); return; }
+      if (e.code === 'Escape' && game.screen === 'select') { showTitleScreen('title'); return; }
+    }
+    pressed.add(e.code);
+  }
+  keys[e.code] = true;
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; if (game.state === STATE.PLAYING) pauseGame(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === STATE.PLAYING) pauseGame(); });
+
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left) / r.width * W; mouse.y = (e.clientY - r.top) / r.height * H;
+}
