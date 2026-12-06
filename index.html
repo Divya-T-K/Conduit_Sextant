@@ -893,3 +893,98 @@ function updateAssemblies(dt) {
   }
   for (const id of L.laneIds) L.laneAnim[id] = L.lanes[id] ? Math.min(1, L.laneAnim[id] + dt / 1.1) : Math.max(0, L.laneAnim[id] - dt * 2.5);
 }
+
+/** Shoals, voltage surges and wind gusts. `live` = false disables damage. */
+function updateHazards(dt, live) {
+  const L = game.L, p = L.player;
+  const clock = hazardClock();
+  // ---- moving shoals ----
+  for (const s of L.shoals) {
+    const py = s.y;
+    shoalPos(s, clock, s);
+    s.vy = dt > 0 ? (s.y - py) / dt : 0;
+    s.spin += dt * (L.hazardsOnline ? 0.8 : 0.2);
+    s.onLane = shoalHitsLane(s, s.x, s.y);
+    s.eta = -1;
+    if (!s.onLane && L.hazardsOnline) {
+      for (let k = 1; k <= 8; k++) {            // look 1.2 s ahead in 0.15 s steps
+        shoalPos(s, clock + k * 0.15, scratch);
+        if (shoalHitsLane(s, scratch.x, scratch.y)) { s.eta = k * 0.15; break; }
+      }
+    }
+    if (L.hazardsOnline && Math.random() < dt * 6) spawn(s.x + (Math.random() - 0.5) * s.r * 2, s.y + (Math.random() - 0.5) * s.r * 2, 0, -s.vy * 0.2, 0.6, 1.5, 'rgba(200,240,255,1)', 0, 2);
+    if (live && p.inv <= 0 && circleRect(s.x, s.y, s.r * 0.86, p.x - HALF_W, p.y - HALF_H, HALF_W * 2, HALF_H * 2)) {
+      const dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy) || 1;
+      p.kx = dx / d * 260; p.ky = dy / d * 260;
+      L.stats.shoalHits++;
+      damage(L.def.shoalDamage, 'shoal');
+    }
+  }
+  // ---- voltage surges: idle → warning → active cycle ----
+  for (const z of L.surges) {
+    const prev = z.state;
+    if (!L.hazardsOnline) { z.state = 'offline'; z.remain = 0; continue; }
+    const cyc = z.off + z.warn + z.on;
+    let u = (clock + z.offset) % cyc; if (u < 0) u += cyc;
+    if (u < z.off) { z.state = 'idle'; z.remain = z.off - u; }
+    else if (u < z.off + z.warn) { z.state = 'warn'; z.remain = z.off + z.warn - u; }
+    else { z.state = 'active'; z.remain = cyc - u; }
+    if (z.state !== prev && live) {
+      const v = clamp(1 - Math.hypot(p.x - z.cx, p.y - z.cy) / 520, 0.25, 1);
+      if (z.state === 'warn') AudioFX.sfx.surgeWarn(v);
+      if (z.state === 'active') {
+        AudioFX.sfx.surge(v);
+        for (let i = 0; i < 14; i++) spawn(z.cx, z.cy, (Math.random() - 0.5) * 260, (Math.random() - 0.5) * 260, 0.4 + Math.random() * 0.3, 2, '#bfe0ff', 2, 3);
+      }
+    }
+    if (z.state === 'active' && Math.random() < dt * 22) {
+      const r = z.rects[(Math.random() * z.rects.length) | 0];
+      spawn(r.x + Math.random() * r.w, r.y + Math.random() * r.h, (Math.random() - 0.5) * 120, (Math.random() - 0.5) * 120, 0.25, 1.6, '#d8ecff', 2, 4);
+    }
+    if (live && z.state === 'active' && p.inv <= 0) {
+      for (const r of z.rects) {
+        if (rectsOverlap(p.x - HALF_W, p.y - HALF_H, HALF_W * 2, HALF_H * 2, r.x + 5, r.y + 5, r.w - 10, r.h - 10)) {
+          L.stats.surgeHits++;
+          damage(L.def.surgeDamage, 'surge');
+          break;
+        }
+      }
+    }
+  }
+  // ---- wind gusts: calm → warning → gust ----
+  for (const w of L.winds) {
+    const prev = w.state;
+    const t = L.time - w.start;
+    const calmLen = w.P - w.gust - w.warn;
+    if (t < 0) { w.state = 'calm'; w.remain = -t + calmLen; w.intensity = 0; }
+    else {
+      const u = t % w.P;
+      if (u < calmLen) { w.state = 'calm'; w.remain = calmLen - u; w.intensity = 0; }
+      else if (u < calmLen + w.warn) { w.state = 'warn'; w.remain = calmLen + w.warn - u; w.intensity = 0; }
+      else { w.state = 'gust'; w.remain = w.P - u; w.intensity = Math.sin(Math.PI * (u - calmLen - w.warn) / w.gust); }
+    }
+    if (w.state !== prev && live) {
+      if (w.state === 'warn') AudioFX.sfx.windWarn();
+      if (w.state === 'gust') AudioFX.sfx.wind(w.gust);
+    }
+    if (w.state === 'gust' && Math.random() < dt * 40 * w.intensity) {
+      spawn(w.dx > 0 ? w.x : w.x + w.w, w.y + Math.random() * w.h, w.dx * (220 + Math.random() * 120), (Math.random() - 0.5) * 20, 0.6, 1.2, 'rgba(210,235,255,1)', 1, 0);
+    } else if (w.state === 'warn' && Math.random() < dt * 6) {
+      spawn(w.x + Math.random() * w.w, w.y + Math.random() * w.h, w.dx * 60, 0, 0.5, 1, 'rgba(255,190,90,1)', 1, 0);
+    }
+  }
+}
+
+/** Apply a safety penalty with feedback; triggers a loss at zero. */
+function damage(amount, src) {
+  const L = game.L, p = L.player;
+  L.safety = Math.max(0, L.safety - amount);
+  p.inv = INVULN; L.stats.hits++;
+  L.shake = 0.35; L.flash = 0.55; L.flashColor = src === 'surge' ? '120,170,255' : '255,60,90';
+  if (src === 'surge') AudioFX.sfx.zap(); else AudioFX.sfx.hit();
+  floatText(p.x, p.y - 30, '-' + amount + ' SAFETY', src === 'surge' ? '#9cc8ff' : COL.red, 16);
+  for (let i = 0; i < 16; i++) spawn(p.x, p.y, (Math.random() - 0.5) * 220, (Math.random() - 0.5) * 220, 0.5, 2, src === 'surge' ? '#bcd8ff' : '#ff8aa0', 2, 3);
+  if (L.panel.open) closePanel();
+  showMsg(src === 'surge' ? 'Voltage surge! Wait on safe plating until the arc dies down.' : 'Shoal impact! Watch the amber warnings before crossing.', COL.red, 2);
+  if (L.safety <= 0) triggerEnd('lose', src === 'surge' ? 'Your suit overloaded in an arcing voltage surge.' : 'You were crushed by a moving shoal.');
+}
