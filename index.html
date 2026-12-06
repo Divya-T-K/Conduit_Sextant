@@ -1847,3 +1847,94 @@ function drawSidePanel(t) {
     ctx.fillText(alignedCount(a) + '/3 ON TARGET  ±' + a.tol + '°', x + 12, y + 71);
     y += 82;
   });
+  // --- sea lanes ---
+  y += 6; hudLabel('SAFE SEA LANES', x + 10, y); y += 4;
+  for (const id of L.laneIds) {
+    y += 14; const on = L.lanes[id];
+    ctx.font = '700 11px ' + MONO; ctx.textAlign = 'left'; ctx.fillStyle = on ? COL.cyan : COL.dim;
+    ctx.fillText((on ? '● ' : '○ ') + 'LANE ' + id, x + 12, y);
+    ctx.textAlign = 'right'; ctx.fillText(on ? 'ACTIVE' : 'SEALED', x + w - 12, y);
+  }
+  // --- shoal warnings ---
+  y += 20; hudLabel('SHOAL WATCH', x + 10, y); y += 4;
+  for (const id of L.laneIds) {
+    y += 14;
+    let on = false, eta = 99;
+    for (const s of L.shoals) if (s.lane === id) { if (s.onLane) on = true; else if (s.eta >= 0) eta = Math.min(eta, s.eta); }
+    ctx.font = '700 11px ' + MONO; ctx.textAlign = 'left'; ctx.fillStyle = COL.text;
+    ctx.fillText('LANE ' + id, x + 12, y);
+    ctx.textAlign = 'right';
+    if (!L.hazardsOnline) { ctx.fillStyle = COL.dim; ctx.fillText('DORMANT', x + w - 12, y); }
+    else if (on) { ctx.fillStyle = Math.floor(t * 8) % 2 ? COL.red : '#ff99aa'; ctx.fillText('ON LANE!', x + w - 12, y); }
+    else if (eta < 99) { ctx.fillStyle = COL.amber; ctx.fillText('INBOUND ' + eta.toFixed(1) + 's', x + w - 12, y); }
+    else { ctx.fillStyle = COL.green; ctx.fillText('CLEAR', x + w - 12, y); }
+  }
+  // --- voltage surge countdown (nearest zone) ---
+  y += 20; hudLabel('VOLTAGE SURGE', x + 10, y); y += 16;
+  let zn = null, zd = 1e9;
+  for (const z of L.surges) { const d = Math.hypot(L.player.x - z.cx, L.player.y - z.cy); if (d < zd) { zd = d; zn = z; } }
+  ctx.font = '700 11px ' + MONO; ctx.textAlign = 'left';
+  if (!zn || zn.state === 'offline') { ctx.fillStyle = COL.dim; ctx.fillText('OFFLINE', x + 12, y); }
+  else {
+    const map = { idle: ['NEXT IN', COL.green], warn: ['WARNING', COL.amber], active: ['ACTIVE', COL.red] };
+    const [lbl, c] = map[zn.state];
+    ctx.fillStyle = c; ctx.fillText(lbl + ' ' + zn.remain.toFixed(1) + 's', x + 12, y);
+    const cyc = zn.state === 'idle' ? zn.off : zn.state === 'warn' ? zn.warn : zn.on;
+    ctx.fillStyle = '#0a1020'; ctx.fillRect(x + 12, y + 5, w - 24, 4);
+    ctx.fillStyle = c; ctx.fillRect(x + 12, y + 5, (w - 24) * clamp(zn.remain / cyc, 0, 1), 4);
+  }
+  ctx.textAlign = 'right'; ctx.fillStyle = COL.dim; ctx.font = '9px ' + MONO;
+  ctx.fillText(L.surges.length + ' ZONES', x + w - 12, y - 16);
+  // --- wind + tokens (Level 2) ---
+  if (L.winds.length) {
+    y += 24; hudLabel('WIND GUSTS', x + 10, y); y += 16;
+    let wn = L.winds[0];
+    for (const w2 of L.winds) {
+      const rank = s => (s.state === 'gust' ? 0 : s.state === 'warn' ? 1 : 2);
+      if (rank(w2) < rank(wn) || (rank(w2) === rank(wn) && w2.remain < wn.remain)) wn = w2;
+    }
+    ctx.save(); ctx.translate(x + 20, y - 4); ctx.scale(wn.dx || 1, 1);
+    ctx.strokeStyle = wn.state === 'gust' ? '#ffffff' : wn.state === 'warn' ? COL.amber : COL.dim; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(8, 0); ctx.moveTo(3, -5); ctx.lineTo(8, 0); ctx.lineTo(3, 5); ctx.stroke(); ctx.restore();
+    ctx.font = '700 11px ' + MONO; ctx.textAlign = 'left';
+    ctx.fillStyle = wn.state === 'gust' ? '#ffffff' : wn.state === 'warn' ? COL.amber : COL.green;
+    ctx.fillText(wn.state === 'gust' ? 'GUST ' + (wn.dx > 0 ? 'EAST' : 'WEST') : wn.state === 'warn' ? 'GUST IN ' + wn.remain.toFixed(1) + 's' : 'CALM ' + wn.remain.toFixed(1) + 's', x + 34, y);
+    ctx.fillStyle = '#0a1020'; ctx.fillRect(x + 12, y + 6, w - 24, 4);
+    ctx.fillStyle = '#cfe8ff'; ctx.fillRect(x + 12, y + 6, (w - 24) * (wn.state === 'gust' ? wn.intensity : 0), 4);
+    y += 24; hudLabel('ENERGY TOKENS', x + 10, y); y += 14;
+    let field = 0; for (const tk of L.tokens) if (tk.state === 'rest' || tk.state === 'falling') field++;
+    for (let i = 0; i < L.tokens.length; i++) {
+      const cx = x + 20 + i * 22, cy = y;
+      const kind = i < L.tokensHeld ? 'held' : i < L.tokensHeld + field ? 'field' : 'lost';
+      ctx.beginPath(); for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; ctx.lineTo(cx + Math.cos(a) * 7, cy + Math.sin(a) * 7); } ctx.closePath();
+      if (kind === 'held') { ctx.fillStyle = COL.cyan; ctx.fill(); }
+      else if (kind === 'field') { ctx.strokeStyle = COL.cyan; ctx.lineWidth = 1.5; ctx.stroke(); }
+      else { ctx.strokeStyle = COL.red; ctx.lineWidth = 1.5; ctx.stroke(); ctx.beginPath(); ctx.moveTo(cx - 4, cy - 4); ctx.lineTo(cx + 4, cy + 4); ctx.moveTo(cx + 4, cy - 4); ctx.lineTo(cx - 4, cy + 4); ctx.stroke(); }
+    }
+    ctx.font = '9px ' + MONO; ctx.fillStyle = COL.dim; ctx.textAlign = 'left';
+    ctx.fillText('HELD ' + L.tokensHeld + ' · FIELD ' + field + ' · LOST ' + L.tokensLost, x + 12, y + 20);
+  }
+}
+function levelHint() {
+  const L = game.L;
+  if (L.winds.some(w => w.state === 'warn') && L.tokens.some(tk => tk.state === 'rest')) return 'Gust incoming — wind pushes loose tokens toward unguarded ledges. Grab them!';
+  if (!L.lanes[1]) return 'Assembly α charts Lane 1 · Assembly β charts Lane 2 · tolerance is only ±3°.';
+  if (!L.lanes[2]) return 'Lane 1 is locked open. Cross it and operate Assembly β on the central platform.';
+  if (L.tokensHeld < 1) return 'The exit gate needs at least one energy token.';
+  return 'Both lanes charted. Cross Lane 2, wait out the surges and reach the exit.';
+}
+function drawBottomBar(t) {
+  const L = game.L;
+  panelBox(6, BOT_Y, 762, 46);
+  ctx.textAlign = 'left'; ctx.font = '700 10px ' + MONO;
+  let text, tag;
+  if (L.def.tutorial) { tag = 'TUTORIAL ' + (L.tutStep + 1) + '/8'; text = TUTORIAL[L.tutStep]; }
+  else { tag = 'FIELD NOTE'; text = levelHint(); }
+  ctx.fillStyle = COL.violet; ctx.fillText(tag, 18, BOT_Y + 27);
+  ctx.font = '600 14px ' + FONT;
+  ctx.fillStyle = L.tutFlash > 0 && Math.floor(t * 10) % 2 ? '#ffffff' : '#e6f6ff';
+  ctx.fillText(text, 120, BOT_Y + 28);
+  if (120 + ctx.measureText(text).width < 600) {       // only when there is room for the key hint
+    ctx.textAlign = 'right'; ctx.font = '9px ' + MONO; ctx.fillStyle = COL.dim;
+    ctx.fillText('E/SPACE interact · P pause', 756, BOT_Y + 28);
+  }
