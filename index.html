@@ -2116,3 +2116,106 @@ function toLogical(e) {
   const r = canvas.getBoundingClientRect();
   mouse.x = (e.clientX - r.left) / r.width * W; mouse.y = (e.clientY - r.top) / r.height * H;
 }
+/** Convert a mouse position over a dial to a mirror angle in [0,180]. */
+function dialAngle(i) {
+  const c = dialCenter(i);
+  let a = Math.atan2(c.y - mouse.y, mouse.x - c.x) * 180 / Math.PI;
+  if (a < 0) a = mouse.x >= c.x ? 0 : 180;
+  return Math.round(clamp(a, 0, 180));
+}
+function dialHit() {
+  for (let i = 0; i < 3; i++) { const c = dialCenter(i); if (Math.hypot(mouse.x - c.x, mouse.y - c.y) < DIAL_R + 18 && mouse.y < c.y + 30) return i; }
+  return -1;
+}
+canvas.addEventListener('mousemove', e => {
+  toLogical(e); mouse.inside = true;
+  const L = game.L;
+  let cursor = 'default';
+  if (game.state === STATE.PLAYING && L && !L.ending) {
+    if (L.panel.open) {
+      const a = L.assemblies[L.panel.asm];
+      if (L.panel.drag && !a.active) { const ang = dialAngle(L.panel.sel); rotateMirror(a, L.panel.sel, ang - a.mirrors[L.panel.sel].angle); }
+      if (dialHit() >= 0) cursor = L.panel.drag ? 'grabbing' : 'grab';
+      for (const k in PBTN) if (inBtn(PBTN[k], mouse.x, mouse.y)) cursor = 'pointer';
+    } else {
+      for (const a of L.assemblies) if (Math.hypot(mouse.x - a.cx, mouse.y - a.cy) < 30) cursor = 'pointer';
+    }
+  }
+  if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+});
+canvas.addEventListener('mouseleave', () => { mouse.inside = false; if (game.L) game.L.panel.drag = false; });
+window.addEventListener('mouseup', () => { if (game.L) game.L.panel.drag = false; });
+canvas.addEventListener('mousedown', e => {
+  AudioFX.init(); toLogical(e); e.preventDefault();
+  const L = game.L;
+  if (game.state !== STATE.PLAYING || !L || L.ending) return;
+  if (L.panel.open) {
+    const a = L.assemblies[L.panel.asm];
+    const d = dialHit();
+    if (d >= 0) { L.panel.sel = d; L.panel.drag = true; if (!a.active) rotateMirror(a, d, dialAngle(d) - a.mirrors[d].angle); else rotateMirror(a, d, 0); return; }
+    if (inBtn(PBTN.left, mouse.x, mouse.y)) { rotateMirror(a, L.panel.sel, -1); return; }
+    if (inBtn(PBTN.right, mouse.x, mouse.y)) { rotateMirror(a, L.panel.sel, 1); return; }
+    if (inBtn(PBTN.act, mouse.x, mouse.y)) { if (L.interactCd <= 0) toggleActivation(a); return; }
+    if (inBtn(PBTN.close, mouse.x, mouse.y)) { closePanel(); return; }
+    return;
+  }
+  // click an assembly in the world
+  for (let i = 0; i < L.assemblies.length; i++) {
+    const a = L.assemblies[i];
+    if (Math.hypot(mouse.x - a.cx, mouse.y - a.cy) < 30) {
+      if (L.interactCd > 0) return;
+      const d = Math.hypot(L.player.x - a.cx, L.player.y - a.cy);
+      if (d <= INTERACT_RANGE) openPanel(i);
+      else { L.interactCd = 0.25; floatText(a.cx, a.cy - 34, 'TOO FAR', COL.amber, 13); showMsg('Too far away — walk next to ' + a.label + ' first.', COL.amber, 1.8); }
+      return;
+    }
+  }
+});
+canvas.addEventListener('wheel', e => {
+  const L = game.L;
+  if (game.state !== STATE.PLAYING || !L || !L.panel.open) return;
+  e.preventDefault(); toLogical(e);
+  const d = dialHit(); if (d < 0) return;
+  L.panel.sel = d;
+  rotateMirror(L.assemblies[L.panel.asm], d, e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
+
+/* =====================================================================
+   13. SCREENS, STATE TRANSITIONS & DOM BUTTONS
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const screens = { title: $('scr-title'), select: $('scr-select'), pause: $('scr-pause'), win: $('scr-win'), lose: $('scr-lose') };
+function showOnly(name) { for (const k in screens) screens[k].classList.toggle('show', k === name); }
+function showTitleScreen(name) { game.screen = name; if (name === 'select') refreshSelect(); showOnly(name); }
+/** Central state switch: updates HUD buttons and overlays. */
+function setState(s) {
+  game.state = s;
+  $('hudButtons').classList.toggle('hidden', !(s === STATE.PLAYING || s === STATE.PAUSED));
+  $('btnPause').textContent = s === STATE.PAUSED ? '▶ RESUME' : '❚❚ PAUSE';
+  $('btnPause').classList.toggle('on', s === STATE.PAUSED);
+  if (s === STATE.TITLE) showOnly(game.screen);
+  else if (s === STATE.PAUSED) showOnly('pause');
+  else if (s === STATE.WIN) showOnly('win');
+  else if (s === STATE.LOSE) showOnly('lose');
+  else showOnly(null);
+}
+/** Fade to black, run `fn`, fade back in. Guards against double clicks. */
+function fadeTransition(fn) {
+  if (game.transitioning) return;
+  game.transitioning = true;
+  $('fade').classList.add('on');
+  setTimeout(() => { fn(); $('fade').classList.remove('on'); setTimeout(() => { game.transitioning = false; }, 320); }, 320);
+}
+function beginLevel(i) {
+  AudioFX.stopAll();
+  game.levelIndex = i;
+  game.L = buildLevel(i);
+  renderStatic();
+  for (const p of parts) p.a = false;
+  for (const f of floats) f.a = false;
+  pressed.clear();
+  setState(STATE.PLAYING);
+  AudioFX.startDrone();
+  if (!game.L.def.tutorial) showMsg('SPLIT HORIZON — chart both lanes and keep at least one energy token.', COL.cyan, 3.5);
+}
+function startLevel(i) { AudioFX.sfx.click(); fadeTransition(() => beginLevel(i)); }
