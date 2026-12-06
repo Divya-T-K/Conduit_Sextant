@@ -1754,3 +1754,96 @@ function drawPrompts(t) {
     ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(text, bx + w / 2, by + 14);
   }
 }
+
+/* ---------------- HUD ---------------- */
+function panelBox(x, y, w, h) {
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, 'rgba(14,22,42,.94)'); g.addColorStop(1, 'rgba(8,12,26,.94)');
+  ctx.fillStyle = g; rr(ctx, x, y, w, h, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(56,242,255,.28)'; ctx.lineWidth = 1; ctx.stroke();
+}
+function currentObjective() {
+  const L = game.L;
+  if (L.def.id === 1) {
+    if (!L.lanes[1] && !L.panelEver) return 'Reach the sextant assembly on the deck and press E.';
+    if (!L.lanes[1]) return 'Align mirrors to 30° · 60° · 90° (±5°) and activate the conduit.';
+    if (!L.crossed) return 'Cross the safe sea lane — dodge the moving shoals.';
+    return 'Time the voltage surges and reach the exit gate.';
+  }
+  let s;
+  if (!L.lanes[1]) s = 'Align Assembly α (30·60·90, ±3°) to open Lane 1.';
+  else if (!L.lanes[2]) s = 'Cross Lane 1, then align Assembly β (45·90·135, ±3°).';
+  else s = 'Both lanes active — cross Lane 2 and reach the exit.';
+  if (L.tokensHeld < L.def.tokensRequired) s += ' Secure a token!';
+  return s;
+}
+function locationName() {
+  const L = game.L, [c, r] = playerTile();
+  let name = '';
+  for (const z of L.def.zones) if (c >= z[0] && c <= z[1]) name = z[2];
+  const lane = L.laneIds.find(id => playerOverlapsLane(id));
+  if (lane) name = 'Safe Lane ' + lane;
+  return 'C' + (c < 10 ? '0' : '') + c + '·R' + (r < 10 ? '0' : '') + r + '  ' + name;
+}
+function drawTopBar(t) {
+  const L = game.L;
+  panelBox(6, 4, 588, 46);
+  ctx.textAlign = 'left';
+  ctx.font = '800 14px ' + FONT; ctx.fillStyle = COL.cyan;
+  ctx.fillText(L.def.tag + ' · ' + L.def.name, 16, 22);
+  ctx.font = '600 11px ' + MONO; ctx.fillStyle = COL.dim;
+  ctx.fillText('◎ ' + locationName(), 300, 22);
+  ctx.font = '600 12px ' + FONT; ctx.fillStyle = '#e6f2ff';
+  ctx.fillText('OBJECTIVE ▸ ' + currentObjective(), 16, 41);
+}
+function hudLabel(text, x, y) { ctx.font = '700 9px ' + MONO; ctx.fillStyle = COL.dim; ctx.textAlign = 'left'; ctx.fillText(text, x, y); }
+function drawSidePanel(t) {
+  const L = game.L, x = SIDE_X, w = SIDE_W;
+  panelBox(x, OY, w, PF_H);
+  let y = OY + 16;
+  // --- safety meter ---
+  hudLabel('SAFETY', x + 10, y);
+  ctx.textAlign = 'right'; ctx.font = '800 12px ' + MONO;
+  const ratio = L.safety / L.maxSafety;
+  const sc = ratio > 0.6 ? COL.green : ratio > 0.3 ? COL.amber : COL.red;
+  ctx.fillStyle = sc; ctx.fillText(L.safety + '/' + L.maxSafety, x + w - 10, y);
+  y += 7;
+  ctx.fillStyle = '#0a1020'; rr(ctx, x + 10, y, w - 20, 14, 4); ctx.fill();
+  const segs = 10, sw = (w - 24) / segs;
+  for (let i = 0; i < segs; i++) {
+    const on = (i + 1) / segs <= ratio + 1e-6 || (i / segs < ratio);
+    ctx.fillStyle = on ? sc : 'rgba(80,100,140,.25)';
+    if (on && L.player.inv > 0 && Math.floor(t * 12) % 2) ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + 12 + i * sw, y + 2, sw - 2, 10);
+  }
+  y += 30;
+  // --- sextant alignment per assembly ---
+  hudLabel('SEXTANT ALIGNMENT', x + 10, y); y += 6;
+  L.assemblies.forEach((a, i) => {
+    const sel = i === L.selectedAsm;
+    ctx.fillStyle = sel ? 'rgba(56,242,255,.08)' : 'rgba(0,0,0,.18)'; rr(ctx, x + 6, y, w - 12, 76, 6); ctx.fill();
+    ctx.strokeStyle = sel ? 'rgba(56,242,255,' + (0.55 + 0.3 * Math.sin(t * 4)).toFixed(3) + ')' : 'rgba(90,110,150,.35)'; ctx.lineWidth = sel ? 1.5 : 1; ctx.stroke();
+    ctx.font = '800 11px ' + FONT; ctx.textAlign = 'left'; ctx.fillStyle = sel ? '#ffffff' : COL.text;
+    ctx.fillText(a.label, x + 12, y + 15);
+    ctx.textAlign = 'right'; ctx.font = '700 9px ' + MONO;
+    ctx.fillStyle = a.active ? COL.cyan : a.fail > 0 ? COL.red : COL.dim;
+    ctx.fillText(a.active ? 'ACTIVE' : a.fail > 0 ? 'MISALIGNED' : 'IDLE', x + w - 12, y + 15);
+    for (let k = 0; k < 3; k++) {
+      const m = a.mirrors[k], ok = isAligned(a, m), cx = x + 12 + k * 54;
+      ctx.textAlign = 'left'; ctx.font = '700 11px ' + MONO;
+      ctx.fillStyle = ok ? COL.green : COL.amber;
+      ctx.fillText((ok ? '✓' : '·') + fmtAngle(m.angle), cx, y + 33);
+      ctx.font = '9px ' + MONO; ctx.fillStyle = COL.dim;
+      ctx.fillText('→' + m.target + '°', cx + 4, y + 45);
+    }
+    // progress: aligned count plus closeness of the rest
+    let prog = 0;
+    for (const m of a.mirrors) prog += isAligned(a, m) ? 1 : Math.max(0, 1 - Math.abs(m.angle - m.target) / 90) * 0.8;
+    prog /= 3;
+    ctx.fillStyle = '#0a1020'; ctx.fillRect(x + 12, y + 54, w - 24, 7);
+    ctx.fillStyle = a.active ? COL.cyan : alignedCount(a) === 3 ? COL.green : COL.violet;
+    ctx.fillRect(x + 12, y + 54, (w - 24) * prog, 7);
+    ctx.font = '9px ' + MONO; ctx.fillStyle = COL.dim; ctx.textAlign = 'left';
+    ctx.fillText(alignedCount(a) + '/3 ON TARGET  ±' + a.tol + '°', x + 12, y + 71);
+    y += 82;
+  });
