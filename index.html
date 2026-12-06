@@ -278,3 +278,93 @@ const LEVELS = [
     zones: [[0, 3, 'Western Relay Deck'], [4, 5, 'Lane 1 Channel'], [6, 8, 'Central Platform'], [9, 10, 'Lane 2 Channel'], [11, 13, 'Eastern Gate Deck']]
   }
 ];
+
+const TUTORIAL = [
+  'Welcome to the Substation Relay Trenches.',
+  'Move using WASD or arrow keys.',
+  'Approach the sextant assembly and press E.',
+  'Rotate the horizon mirrors using A and D.',
+  'Align all mirrors with the target angles.',
+  'Activate the plasma conduit to chart a safe sea lane.',
+  'Avoid moving shoals while crossing the channel.',
+  'Reach the exit gate to complete the level.'
+];
+
+/* =====================================================================
+   3. SMALL UTILITIES
+   ===================================================================== */
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+/** Deterministic pseudo-random value in [0,1) for an integer/float seed. */
+function hash(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) { return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by; }
+/** True when a circle intersects an axis-aligned rectangle. */
+function circleRect(cx, cy, r, rx, ry, rw, rh) {
+  const nx = clamp(cx, rx, rx + rw), ny = clamp(cy, ry, ry + rh);
+  const dx = cx - nx, dy = cy - ny;
+  return dx * dx + dy * dy < r * r;
+}
+const tileX = c => OX + c * T;
+const tileY = r => OY + r * T;
+function rr(g, x, y, w, h, r) {   // rounded-rect path
+  g.beginPath(); g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h); g.lineTo(x + r, y + h);
+  g.quadraticCurveTo(x, y + h, x, y + h - r); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.closePath();
+}
+function fmtAngle(a) { const v = Math.round(a); return (v < 10 ? '00' : v < 100 ? '0' : '') + v + '°'; }
+function loadSave() { try { return JSON.parse(localStorage.getItem('conduitSextant.v1')) || {}; } catch (e) { return {}; } }
+function writeSave(s) { try { localStorage.setItem('conduitSextant.v1', JSON.stringify(s)); } catch (e) { /* storage unavailable */ } }
+
+/* =====================================================================
+   4. AUDIO — every sound is synthesised with the Web Audio API
+   ===================================================================== */
+const AudioFX = (function () {
+  let ctx = null, master = null, noiseBuf = null, drone = null, muted = false;
+  const live = new Set();
+
+  /** Create the AudioContext lazily on the first user gesture. */
+  function init() {
+    if (ctx) { if (ctx.state === 'suspended' && game.state !== STATE.PAUSED) ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ctx = new AC(); } catch (e) { ctx = null; return; }
+    master = ctx.createGain(); master.gain.value = muted ? 0 : 0.55;
+    const comp = ctx.createDynamicsCompressor();
+    master.connect(comp); comp.connect(ctx.destination);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const ready = () => ctx && ctx.state === 'running' && !muted;
+  function track(node, tag) { node._tag = tag || 'sfx'; live.add(node); node.onended = () => live.delete(node); }
+
+  /** Oscillator voice with exponential pitch & volume envelope. */
+  function tone(o) {
+    if (!ready()) return;
+    const t0 = ctx.currentTime + (o.delay || 0);
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = o.type || 'sine';
+    osc.frequency.setValueAtTime(o.f0, t0);
+    if (o.f1) osc.frequency.exponentialRampToValueAtTime(o.f1, t0 + o.dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(o.vol, t0 + (o.attack || 0.01));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    osc.connect(g); g.connect(master);
+    osc.start(t0); osc.stop(t0 + o.dur + 0.05); track(osc, o.tag);
+  }
+  /** Filtered noise burst (wind, water, crackle, impacts). */
+  function noise(o) {
+    if (!ready()) return;
+    const t0 = ctx.currentTime + (o.delay || 0);
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = o.type || 'bandpass';
+    f.frequency.setValueAtTime(o.f0, t0);
+    if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t0 + o.dur);
+    f.Q.value = o.q || 1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(o.vol, t0 + (o.attack || 0.02));
+    g.gain.linearRampToValueAtTime(0.0001, t0 + o.dur);
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(t0); src.stop(t0 + o.dur + 0.05); track(src, o.tag);
+  }
