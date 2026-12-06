@@ -2219,3 +2219,81 @@ function beginLevel(i) {
   if (!game.L.def.tutorial) showMsg('SPLIT HORIZON — chart both lanes and keep at least one energy token.', COL.cyan, 3.5);
 }
 function startLevel(i) { AudioFX.sfx.click(); fadeTransition(() => beginLevel(i)); }
+/** Instant restart: rebuilds the level from its definition (resets everything). */
+function restartLevel() {
+  if (game.transitioning || !game.L) return;
+  beginLevel(game.levelIndex);
+  game.L.flash = 0.35; game.L.flashColor = '56,242,255';
+}
+function pauseGame() {
+  if (game.state !== STATE.PLAYING || !game.L || game.L.ending) return;
+  if (game.L.panel.open) game.L.panel.drag = false;
+  for (const k in keys) keys[k] = false;
+  setState(STATE.PAUSED);
+  AudioFX.suspend();
+}
+function resumeGame() {
+  if (game.state !== STATE.PAUSED) return;
+  for (const k in keys) keys[k] = false;
+  pressed.clear();
+  lastTime = performance.now();
+  setState(STATE.PLAYING);
+  AudioFX.resume();
+}
+function toggleMute() {
+  AudioFX.setMuted(!AudioFX.isMuted());
+  save.muted = AudioFX.isMuted(); writeSave(save);
+  $('btnMute').textContent = AudioFX.isMuted() ? '✕ MUTED' : '♪ SOUND';
+  $('btnMute').classList.toggle('on', AudioFX.isMuted());
+}
+function goToSelect() { AudioFX.stopAll(); game.L = null; game.screen = 'select'; fadeTransition(() => { setState(STATE.TITLE); showTitleScreen('select'); }); }
+
+/** Called once the end delay elapses: shows the complete / defeat screen. */
+function finishLevel() {
+  const L = game.L, e = L.ending;
+  AudioFX.stopAll('jingle');
+  const mins = Math.floor(L.time / 60), secs = Math.floor(L.time % 60);
+  const time = mins + ':' + (secs < 10 ? '0' : '') + secs;
+  if (e.type === 'win') {
+    const done = save.done || (save.done = {});
+    const prev = done[L.def.id];
+    if (!prev || L.safety > prev.safety || (L.safety === prev.safety && L.time < prev.time)) done[L.def.id] = { safety: L.safety, time: Math.round(L.time) };
+    writeSave(save);
+    const last = game.levelIndex === LEVELS.length - 1;
+    $('winKicker').textContent = last ? 'ALL TRENCHES CHARTED' : 'LEVEL COMPLETE';
+    $('winTitle').textContent = last ? 'SPLIT HORIZON CONQUERED' : L.def.name + ' — COMPLETE';
+    let html = '<div><span>Status</span><b>' + (last ? 'ALL LANES CHARTED' : 'BEARING CHARTED') + '</b></div>' +
+      '<div><span>Remaining safety</span><b>' + L.safety + ' / ' + L.maxSafety + '</b></div>' +
+      '<div><span>Lanes charted</span><b>' + L.laneIds.length + ' / ' + L.laneIds.length + '</b></div>' +
+      '<div><span>Hazard hits</span><b>' + L.stats.hits + '</b></div>';
+    if (L.tokens.length) html += '<div><span>Tokens preserved</span><b>' + L.tokensHeld + ' / ' + L.tokens.length + '</b></div>';
+    html += '<div><span>Time</span><b>' + time + '</b></div>';
+    $('winStats').innerHTML = html;
+    const btns = $('winButtons'); btns.innerHTML = '';
+    if (!last) addBtn(btns, 'CONTINUE TO LEVEL 2', '', () => startLevel(game.levelIndex + 1));
+    else addBtn(btns, 'PLAY AGAIN', '', () => startLevel(0));
+    addBtn(btns, 'RESTART LEVEL', 'ghost', restartLevel);
+    addBtn(btns, 'LEVEL SELECT', 'ghost', goToSelect);
+    setState(STATE.WIN);
+  } else {
+    $('loseReason').textContent = e.reason;
+    let html = '<div><span>Remaining safety</span><b>' + L.safety + ' / ' + L.maxSafety + '</b></div>' +
+      '<div><span>Lanes charted</span><b>' + L.laneIds.filter(id => L.lanes[id]).length + ' / ' + L.laneIds.length + '</b></div>' +
+      '<div><span>Shoal / surge hits</span><b>' + L.stats.shoalHits + ' / ' + L.stats.surgeHits + '</b></div>';
+    if (L.tokens.length) html += '<div><span>Tokens lost</span><b>' + L.tokensLost + ' / ' + L.tokens.length + '</b></div>';
+    html += '<div><span>Time</span><b>' + time + '</b></div>';
+    $('loseStats').innerHTML = html;
+    setState(STATE.LOSE);
+  }
+}
+function primaryEndAction() {
+  if (game.transitioning) return;
+  if (game.state === STATE.WIN) {
+    if (game.levelIndex < LEVELS.length - 1) startLevel(game.levelIndex + 1); else startLevel(0);
+  } else if (game.state === STATE.LOSE) restartLevel();
+}
+function addBtn(parent, label, cls, fn) {
+  const b = document.createElement('button');
+  b.className = 'btn' + (cls ? ' ' + cls : ''); b.textContent = label;
+  wireButton(b, fn); parent.appendChild(b);
+}
