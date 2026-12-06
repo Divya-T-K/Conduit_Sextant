@@ -647,3 +647,70 @@ function playerOverlapsLane(id) {
   const p = game.L.player, R = game.L.laneRect[id];
   return R && rectsOverlap(p.x - HALF_W, p.y - HALF_H, HALF_W * 2, HALF_H * 2, R.x, R.y, R.w, R.h);
 }
+/**
+ * Breadth-first search: can the player still reach every inactive assembly?
+ * Used after walkability changes to detect the "unable to access puzzle" loss.
+ */
+function assembliesReachable() {
+  const L = game.L;
+  const [sc, sr] = playerTile();
+  const seen = new Uint8Array(COLS * ROWS);
+  const queue = [sc + sr * COLS]; seen[sc + sr * COLS] = 1;
+  while (queue.length) {
+    const k = queue.shift(), c = k % COLS, r = (k / COLS) | 0;
+    const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let i = 0; i < 4; i++) {
+      const nc = c + nb[i][0], nr = r + nb[i][1];
+      if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+      const nk = nc + nr * COLS;
+      if (!seen[nk] && !isSolid(nc, nr)) { seen[nk] = 1; queue.push(nk); }
+    }
+  }
+  return L.assemblies.every(a => {
+    if (a.active) return true;
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const c = a.c + dc, r = a.r + dr;
+      if (c >= 0 && r >= 0 && c < COLS && r < ROWS && seen[c + r * COLS]) return true;
+    }
+    return false;
+  });
+}
+
+/* =====================================================================
+   8. HAZARD MOTION (deterministic functions of time)
+   ===================================================================== */
+function pathPoint(s, d, out) {
+  const n = s.seg.length;
+  for (let i = 0; i < n; i++) {
+    if (d <= s.seg[i] || i === n - 1) {
+      const k = s.seg[i] > 0 ? clamp(d / s.seg[i], 0, 1) : 0;
+      const a = s.pts[i], b = s.pts[(i + 1) % s.pts.length];
+      out.x = a.x + (b.x - a.x) * k; out.y = a.y + (b.y - a.y) * k;
+      return out;
+    }
+    d -= s.seg[i];
+  }
+  return out;
+}
+/** Position of a shoal at clock time t, written into `out`. */
+function shoalPos(s, t, out) {
+  if (s.mode === 'sine') {
+    const k = 0.5 - 0.5 * Math.cos(Math.PI * 2 * (t / s.period + s.phase));
+    const a = s.pts[0], b = s.pts[1];
+    out.x = a.x + (b.x - a.x) * k; out.y = a.y + (b.y - a.y) * k;
+  } else if (s.mode === 'pingpong') {
+    const L2 = s.len * 2;
+    let d = (t * s.speed + s.phase * L2) % L2; if (d < 0) d += L2;
+    if (d > s.len) d = L2 - d;
+    pathPoint(s, d, out);
+  } else {
+    let d = (t * s.speed + s.phase * s.len) % s.len; if (d < 0) d += s.len;
+    pathPoint(s, d, out);
+  }
+  return out;
+}
+function hazardClock() { const L = game.L; return L.hazardsOnline ? L.time - L.hazardStart : 0; }
+function shoalHitsLane(s, x, y) {
+  const R = game.L.laneRect[s.lane];
+  return R && circleRect(x, y, s.r + 6, R.x, R.y - 4, R.w, R.h + 8);
+}
