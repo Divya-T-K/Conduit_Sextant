@@ -443,3 +443,106 @@ const AudioFX = (function () {
   function resume() { if (ctx && ctx.state === 'suspended') ctx.resume(); }
   return { init, sfx, startDrone, stopDrone, stopAll, setMuted, isMuted: () => muted, suspend, resume, liveCount: () => live.size };
 })();
+
+/* =====================================================================
+   5. GAME STATE
+   ===================================================================== */
+const save = loadSave();
+const game = {
+  state: STATE.TITLE,
+  screen: 'title',        // which overlay is visible while in TITLE
+  levelIndex: 0,
+  L: null,                // runtime data of the current level (see buildLevel)
+  titleTime: 0,
+  transitioning: false
+};
+
+/* ---------- canvas & offscreen layers ---------- */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const wrap = document.getElementById('wrap');
+let RES = 0;                                     // backing pixels per logical pixel
+const BG_PAD = 80;
+const bgFar = document.createElement('canvas'), bgNear = document.createElement('canvas');
+const staticLayer = document.createElement('canvas');
+const bgLights = [];
+for (let i = 0; i < 16; i++) bgLights.push({ x: hash(i * 3.1) * (W + BG_PAD * 2), y: hash(i * 7.7) * (H + BG_PAD * 2), c: i % 3 === 0 ? COL.violet : COL.cyan, ph: hash(i) * 6.28 });
+
+/* ---------- object pools (no allocation inside the game loop) ---------- */
+const P_MAX = 520;
+const parts = [];
+for (let i = 0; i < P_MAX; i++) parts.push({ a: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 2, color: '#fff', kind: 0, drag: 0 });
+let pIdx = 0;
+/** Spawn a particle from the ring pool. kind: 0 glow dot, 1 streak, 2 spark */
+function spawn(x, y, vx, vy, life, size, color, kind, drag) {
+  const p = parts[pIdx]; pIdx = (pIdx + 1) % P_MAX;
+  p.a = true; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life;
+  p.size = size; p.color = color; p.kind = kind || 0; p.drag = drag || 0;
+}
+const F_MAX = 32;
+const floats = [];
+for (let i = 0; i < F_MAX; i++) floats.push({ a: false, x: 0, y: 0, text: '', color: '#fff', life: 0, max: 1, size: 14 });
+let fIdx = 0;
+/** Floating feedback text that rises and fades. */
+function floatText(x, y, text, color, size) {
+  const f = floats[fIdx]; fIdx = (fIdx + 1) % F_MAX;
+  f.a = true; f.x = x; f.y = y; f.text = text; f.color = color; f.size = size || 14; f.life = 1.6; f.max = 1.6;
+}
+const motes = [];
+for (let i = 0; i < 46; i++) motes.push({ x: OX + Math.random() * PF_W, y: OY + Math.random() * PF_H, vx: 4 + Math.random() * 8, vy: -2 - Math.random() * 5, ph: Math.random() * 6.28 });
+const scratch = { x: 0, y: 0 };
+
+/* =====================================================================
+   6. LEVEL CONSTRUCTION — creates a fresh runtime copy (used by restart)
+   ===================================================================== */
+function buildLevel(idx) {
+  const def = LEVELS[idx];
+  const grid = [];
+  const L = {
+    def, idx, grid, time: 0,
+    safety: def.safety, maxSafety: def.maxSafety,
+    player: { x: 0, y: 0, face: 1, walk: 0, moving: false, inv: 0, kx: 0, ky: 0, moved: 0 },
+    lanes: { 1: false, 2: false }, laneAnim: { 1: 0, 2: 0 }, laneRect: {}, laneIds: [],
+    assemblies: [], shoals: [], surges: [], winds: [], tokens: [],
+    tokensHeld: 0, tokensLost: 0,
+    exitOpen: false, exitAnim: 0, exitC: 0, exitR: 0,
+    hazardsOnline: !def.hazardsAfterLane, hazardStart: 0,
+    panel: { open: false, asm: 0, sel: 0, hold: 0, holdDir: 0, acc: 0, drag: false },
+    selectedAsm: 0, interactCd: 0, panelEver: false, rotated: false,
+    msg: { text: '', t: 0, color: COL.text }, banner: { text: '', t: 0, color: COL.cyan },
+    tutStep: 0, tutT: 0, tutFlash: 0,
+    ending: null, crossed: false,
+    stats: { hits: 0, shoalHits: 0, surgeHits: 0 },
+    rotSoundCd: 0, shake: 0, flash: 0, flashColor: '255,60,90', exitMsgCd: 0
+  };
+  const asmTiles = [];
+  for (let r = 0; r < ROWS; r++) {
+    const row = [];
+    for (let c = 0; c < COLS; c++) {
+      const ch = def.map[r][c];
+      const cell = { t: TILE.FLOOR, lane: 0, asm: -1 };
+      switch (ch) {
+        case '#': cell.t = TILE.WALL; break;
+        case '=': cell.t = TILE.LEDGE; break;
+        case '~': cell.t = TILE.WATER; break;
+        case '1': case '2':
+          cell.t = TILE.LANE; cell.lane = +ch;
+          if (L.laneIds.indexOf(+ch) < 0) L.laneIds.push(+ch);
+          break;
+        case 'v': cell.t = TILE.PIT; break;
+        case 'C': cell.t = TILE.CONDUIT; break;
+        case 'S': cell.t = TILE.SEXTANT; cell.asm = 0; asmTiles[0] = [c, r]; break;
+        case 's': cell.t = TILE.SEXTANT; cell.asm = 1; asmTiles[1] = [c, r]; break;
+        case 'E': cell.t = TILE.EXIT; L.exitC = c; L.exitR = r; break;
+        case 'P': L.player.x = tileX(c) + T / 2; L.player.y = tileY(r) + T / 2; break;
+        case 'T': cell.t = TILE.LEDGE;
+          L.tokens.push({ x: tileX(c) + T / 2, y: tileY(r) + T / 2, state: 'rest', fall: 0, bob: hash(c * 9 + r) * 6.28, pushed: 0 });
+          break;
+        default: break;
+      }
+      row.push(cell);
+    }
+    grid.push(row);
+  }
+  L.laneIds.sort();
+ 
