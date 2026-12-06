@@ -545,4 +545,105 @@ function buildLevel(idx) {
     grid.push(row);
   }
   L.laneIds.sort();
- 
+  // Lane bounding rectangles (lanes are a single row of tiles).
+  L.laneIds.forEach(id => {
+    let c0 = 99, c1 = -1, rr0 = 99, rr1 = -1;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (grid[r][c].t === TILE.LANE && grid[r][c].lane === id) { c0 = Math.min(c0, c); c1 = Math.max(c1, c); rr0 = Math.min(rr0, r); rr1 = Math.max(rr1, r); }
+    }
+    L.laneRect[id] = { x: tileX(c0), y: tileY(rr0), w: (c1 - c0 + 1) * T, h: (rr1 - rr0 + 1) * T, c0, c1, r: rr0 };
+  });
+  // Sextant assemblies with their three horizon mirrors.
+  def.assemblies.forEach((ad, i) => {
+    const [c, r] = asmTiles[i];
+    L.assemblies.push({
+      ad, label: ad.label, short: ad.short, lane: ad.lane, c, r,
+      cx: tileX(c) + T / 2, cy: tileY(r) + T / 2, tol: def.tolerance,
+      mirrors: ad.mirrors.map((m, k) => ({ angle: ad.start[k], display: ad.start[k], target: ad.targets[k], x: OX + m[0] * T, y: OY + m[1] * T, wasAligned: false })),
+      endX: OX + ad.beamEnd[0] * T, endY: OY + ad.beamEnd[1] * T,
+      active: false, fail: 0, beamT: 0, okFlash: 0
+    });
+  });
+  // Shoals: precompute path points and segment lengths.
+  def.shoals.forEach((sd, i) => {
+    const pts = sd.path.map(p => ({ x: OX + p[0] * T, y: OY + p[1] * T }));
+    const closed = sd.mode === 'loop';
+    const seg = [];
+    let len = 0;
+    const n = closed ? pts.length : pts.length - 1;
+    for (let k = 0; k < n; k++) { const a = pts[k], b = pts[(k + 1) % pts.length]; const l = Math.hypot(b.x - a.x, b.y - a.y); seg.push(l); len += l; }
+    const shape = [];
+    for (let k = 0; k < 9; k++) shape.push(0.72 + hash(i * 31 + k) * 0.42);
+    const s = { mode: sd.mode, pts, seg, len, closed, speed: sd.speed || 0, period: sd.period || 1, phase: sd.phase, r: sd.r, lane: sd.lane,
+      x: 0, y: 0, vy: 0, onLane: false, eta: -1, spin: hash(i) * 6, shape, idx: i };
+    shoalPos(s, 0, s);
+    L.shoals.push(s);
+  });
+  // Voltage surge zones.
+  def.surges.forEach((sd, i) => {
+    L.surges.push({
+      rects: sd.tiles.map(t => ({ x: tileX(t[0]), y: tileY(t[1]), w: T, h: T })),
+      cx: tileX(sd.conduit[0]) + T / 2, cy: tileY(sd.conduit[1]) + T / 2,
+      off: sd.off, warn: sd.warn, on: sd.on, offset: sd.offset,
+      state: L.hazardsOnline ? 'idle' : 'offline', remain: 0, idx: i
+    });
+  });
+  // Wind gust zones.
+  def.winds.forEach(wd => {
+    L.winds.push({
+      x: tileX(wd.rect[0]), y: tileY(wd.rect[1]), w: wd.rect[2] * T, h: wd.rect[3] * T,
+      dx: wd.dir[0], dy: wd.dir[1], P: wd.P, warn: wd.warn, gust: wd.gust, start: wd.start, push: wd.push,
+      state: 'calm', remain: 0, intensity: 0
+    });
+  });
+  return L;
+}
+
+/* =====================================================================
+   7. TILE QUERIES & COLLISION
+   ===================================================================== */
+function cellAt(c, r) { const L = game.L; if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return null; return L.grid[r][c]; }
+/** Is a tile blocking for the player? Lanes become walkable only when active, the exit only when open. */
+function isSolid(c, r) {
+  const cell = cellAt(c, r);
+  if (!cell) return true;
+  switch (cell.t) {
+    case TILE.FLOOR: case TILE.LEDGE: return false;
+    case TILE.LANE: return !game.L.lanes[cell.lane];
+    case TILE.EXIT: return !game.L.exitOpen;
+    default: return true;      // wall, water, pit, conduit, sextant
+  }
+}
+/** Move the player along one axis and resolve collisions against solid tiles. */
+function moveAxis(p, dx, dy) {
+  if (dx !== 0) {
+    p.x += dx;
+    const top = Math.floor((p.y - HALF_H - OY) / T), bot = Math.floor((p.y + HALF_H - 0.01 - OY) / T);
+    if (dx > 0) {
+      const c = Math.floor((p.x + HALF_W - 0.01 - OX) / T);
+      for (let r = top; r <= bot; r++) if (isSolid(c, r)) { p.x = tileX(c) - HALF_W; break; }
+    } else {
+      const c = Math.floor((p.x - HALF_W - OX) / T);
+      for (let r = top; r <= bot; r++) if (isSolid(c, r)) { p.x = tileX(c + 1) + HALF_W; break; }
+    }
+  }
+  if (dy !== 0) {
+    p.y += dy;
+    const left = Math.floor((p.x - HALF_W - OX) / T), right = Math.floor((p.x + HALF_W - 0.01 - OX) / T);
+    if (dy > 0) {
+      const r = Math.floor((p.y + HALF_H - 0.01 - OY) / T);
+      for (let c = left; c <= right; c++) if (isSolid(c, r)) { p.y = tileY(r) - HALF_H; break; }
+    } else {
+      const r = Math.floor((p.y - HALF_H - OY) / T);
+      for (let c = left; c <= right; c++) if (isSolid(c, r)) { p.y = tileY(r + 1) + HALF_H; break; }
+    }
+  }
+  // Never leave the playable area.
+  p.x = clamp(p.x, OX + HALF_W, OX + PF_W - HALF_W);
+  p.y = clamp(p.y, OY + HALF_H, OY + PF_H - HALF_H);
+}
+function playerTile() { const p = game.L.player; return [Math.floor((p.x - OX) / T), Math.floor((p.y - OY) / T)]; }
+function playerOverlapsLane(id) {
+  const p = game.L.player, R = game.L.laneRect[id];
+  return R && rectsOverlap(p.x - HALF_W, p.y - HALF_H, HALF_W * 2, HALF_H * 2, R.x, R.y, R.w, R.h);
+}
