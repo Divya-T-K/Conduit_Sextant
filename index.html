@@ -79,3 +79,114 @@
 </style>
 </head>
 <body>
+<div id="stage">
+  <div id="wrap">
+    <canvas id="game"></canvas>
+
+    <div class="hudbtns hidden" id="hudButtons">
+      <button class="hbtn" id="btnPause" title="Pause / resume (P)">❚❚ PAUSE</button>
+      <button class="hbtn" id="btnRestart" title="Instant restart (R)">↻ RESTART</button>
+      <button class="hbtn" id="btnMute" title="Mute / unmute (M)">♪ SOUND</button>
+      <button class="hbtn" id="btnMenu" title="Level select">☰ LEVELS</button>
+    </div>
+
+    <!-- TITLE -->
+    <div class="screen show" id="scr-title">
+      <div class="kicker">SUBSTATION RELAY TRENCHES</div>
+      <div class="title">CONDUIT SEXTANT</div>
+      <p class="desc">Deep beneath the grid, the relay trenches have flooded with charged brine.
+        Tune the horizon mirrors of plasma-conduit sextants, chart safe sea lanes between drifting shoals,
+        outlast arcing voltage surges and find the way out.</p>
+      <div class="row">
+        <button class="btn" id="btnStart">START GAME</button>
+        <button class="btn ghost" id="btnSelect">SELECT LEVEL</button>
+      </div>
+      <div class="hint">WASD / ARROWS move · E or SPACE interact · P pause · R restart · M mute</div>
+    </div>
+
+    <!-- LEVEL SELECT -->
+    <div class="screen dim" id="scr-select">
+      <div class="kicker">CHOOSE A TRENCH</div>
+      <div class="subtitle">LEVEL SELECT</div>
+      <div class="cards">
+        <div class="card" id="card0">
+          <h3>LEVEL 1 · TUTORIAL</h3><h2>THE FIRST BEARING</h2>
+          <p>Learn the sextant. Align three horizon mirrors to 30°, 60° and 90°, chart one safe sea lane past two slow shoals and slip past the surges.</p>
+          <div class="best" id="best0"></div>
+        </div>
+        <div class="card" id="card1">
+          <h3>LEVEL 2 · ADVANCED</h3><h2>SPLIT HORIZON</h2>
+          <p>Two assemblies, two lanes, ±3° tolerance. Faster shoals, constant surges, and wind gusts that blow energy tokens off the ledges.</p>
+          <div class="best" id="best1"></div>
+        </div>
+      </div>
+      <button class="btn ghost" id="btnBack">◂ BACK</button>
+    </div>
+
+    <!-- PAUSE -->
+    <div class="screen dim" id="scr-pause">
+      <div class="kicker">SYSTEMS HELD</div>
+      <div class="subtitle">PAUSED</div>
+      <div class="row" style="margin-top:28px">
+        <button class="btn" id="btnResume">RESUME</button>
+        <button class="btn ghost" id="btnPauseRestart">RESTART LEVEL</button>
+        <button class="btn ghost" id="btnPauseMenu">LEVEL SELECT</button>
+      </div>
+      <div class="hint">P / ESC resume · R restart · M mute</div>
+    </div>
+
+    <!-- LEVEL COMPLETE / VICTORY -->
+    <div class="screen dim win" id="scr-win">
+      <div class="kicker" id="winKicker">LEVEL COMPLETE</div>
+      <div class="subtitle" id="winTitle">BEARING CHARTED</div>
+      <div class="stats" id="winStats"></div>
+      <div class="row" id="winButtons"></div>
+      <div class="hint">ENTER continue · R restart</div>
+    </div>
+
+    <!-- DEFEAT -->
+    <div class="screen dim lose" id="scr-lose">
+      <div class="kicker">TRANSMISSION LOST</div>
+      <div class="subtitle">EXPLORER DOWN</div>
+      <div class="reason" id="loseReason"></div>
+      <div class="stats" id="loseStats"></div>
+      <div class="row">
+        <button class="btn" id="btnRetry">RETRY LEVEL</button>
+        <button class="btn ghost" id="btnLoseMenu">LEVEL SELECT</button>
+      </div>
+      <div class="hint">ENTER / R retry</div>
+    </div>
+
+    <div id="fade"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+'use strict';
+
+/* =====================================================================
+   1. CONSTANTS & CONFIGURATION
+   ===================================================================== */
+const W = 960, H = 600;              // logical canvas size
+const T = 54;                        // tile size (px)
+const COLS = 14, ROWS = 9;           // logical tile grid
+const OX = 8, OY = 56;               // playfield origin on canvas
+const PF_W = COLS * T, PF_H = ROWS * T;   // 756 x 486
+const SIDE_X = 774, SIDE_W = 178;    // right HUD panel
+const BOT_Y = OY + PF_H + 6;         // bottom message bar (548)
+const PLAYER_SPEED = 165;            // px / second
+const HALF_W = 11, HALF_H = 12;      // player hitbox half extents
+const INTERACT_RANGE = 92;           // px from assembly centre
+const INVULN = 1.5;                  // seconds of protection after a hit
+const END_DELAY = 1.1;               // seconds between win/lose and screen
+
+const STATE = { TITLE: 'TITLE', PLAYING: 'PLAYING', PAUSED: 'PAUSED', WIN: 'WIN', LOSE: 'LOSE' };
+const TILE = { WALL: 0, FLOOR: 1, LEDGE: 2, WATER: 3, LANE: 4, PIT: 5, CONDUIT: 6, SEXTANT: 7, EXIT: 8 };
+
+const COL = {
+  navy: '#070b1a', cyan: '#38f2ff', violet: '#9b5cff', blue: '#2f7bff', amber: '#ffb648',
+  red: '#ff4d6d', green: '#4dffb0', text: '#cfe8ff', dim: '#7f93b5', white: '#ffffff'
+};
+const FONT = '"Segoe UI","Trebuchet MS",Tahoma,sans-serif';
+const MONO = 'Consolas,"Courier New",monospace';
