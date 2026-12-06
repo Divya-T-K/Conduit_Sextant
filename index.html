@@ -368,3 +368,78 @@ const AudioFX = (function () {
     src.connect(f); f.connect(g); g.connect(master);
     src.start(t0); src.stop(t0 + o.dur + 0.05); track(src, o.tag);
   }
+
+  const sfx = {
+    click() { tone({ type: 'triangle', f0: 660, f1: 990, dur: 0.07, vol: 0.12, tag: 'ui' }); },
+    rotate() { tone({ type: 'square', f0: 1500, f1: 1150, dur: 0.03, vol: 0.035 }); },
+    aligned() { tone({ type: 'sine', f0: 880, f1: 1320, dur: 0.16, vol: 0.12 }); },
+    tutorial() { tone({ type: 'sine', f0: 1250, dur: 0.09, vol: 0.05 }); },
+    plasma() {
+      tone({ type: 'sawtooth', f0: 110, f1: 880, dur: 0.9, vol: 0.12, attack: 0.05 });
+      tone({ type: 'sine', f0: 220, f1: 1760, dur: 0.9, vol: 0.08, attack: 0.05 });
+      noise({ type: 'highpass', f0: 800, f1: 5000, dur: 0.7, vol: 0.08 });
+    },
+    water() {
+      noise({ type: 'lowpass', f0: 250, f1: 1400, dur: 1.3, vol: 0.28, attack: 0.3, delay: 0.25 });
+      tone({ type: 'sine', f0: 190, f1: 95, dur: 1.0, vol: 0.10, delay: 0.25 });
+    },
+    laneDown() { tone({ type: 'sawtooth', f0: 600, f1: 90, dur: 0.6, vol: 0.09 }); },
+    error() {
+      tone({ type: 'square', f0: 220, f1: 150, dur: 0.22, vol: 0.08 });
+      tone({ type: 'square', f0: 207, f1: 140, dur: 0.22, vol: 0.06, delay: 0.12 });
+    },
+    windWarn() { noise({ type: 'bandpass', f0: 1100, f1: 1700, dur: 0.7, vol: 0.05, q: 4 }); },
+    wind(d) { noise({ type: 'bandpass', f0: 280, f1: 900, dur: d + 0.5, vol: 0.22, q: 0.8, attack: 0.4 }); },
+    surgeWarn(v) {
+      tone({ type: 'square', f0: 1800, dur: 0.05, vol: 0.04 * v });
+      tone({ type: 'square', f0: 1800, dur: 0.05, vol: 0.04 * v, delay: 0.12 });
+    },
+    surge(v) {
+      tone({ type: 'sawtooth', f0: 62, f1: 55, dur: 0.9, vol: 0.10 * v });
+      noise({ type: 'highpass', f0: 2500, dur: 0.8, vol: 0.12 * v });
+    },
+    hit() {
+      tone({ type: 'sine', f0: 170, f1: 45, dur: 0.35, vol: 0.32 });
+      noise({ type: 'lowpass', f0: 900, f1: 120, dur: 0.25, vol: 0.30 });
+    },
+    zap() {
+      tone({ type: 'sawtooth', f0: 900, f1: 70, dur: 0.35, vol: 0.15 });
+      noise({ type: 'highpass', f0: 3000, dur: 0.3, vol: 0.2 });
+    },
+    token() { [660, 990, 1320].forEach((f, i) => tone({ type: 'sine', f0: f, dur: 0.12, vol: 0.10, delay: i * 0.06 })); },
+    tokenLost() { tone({ type: 'triangle', f0: 620, f1: 140, dur: 0.6, vol: 0.12 }); },
+    gate() {
+      tone({ type: 'square', f0: 220, f1: 440, dur: 0.5, vol: 0.06 });
+      noise({ type: 'lowpass', f0: 400, f1: 1600, dur: 0.6, vol: 0.10 });
+    },
+    victory() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.35, vol: 0.13, delay: i * 0.11, tag: 'jingle' })); },
+    fail() { [392, 330, 262, 196].forEach((f, i) => tone({ type: 'sawtooth', f0: f, f1: f * 0.97, dur: 0.38, vol: 0.09, delay: i * 0.16, tag: 'jingle' })); }
+  };
+
+  /** Low ambient machine hum while a level is running. */
+  function startDrone() {
+    if (!ctx || drone) return;
+    const g = ctx.createGain(); g.gain.value = 0.0001;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 180;
+    const a = ctx.createOscillator(), b = ctx.createOscillator();
+    a.type = 'sawtooth'; b.type = 'sawtooth'; a.frequency.value = 55; b.frequency.value = 55.6;
+    a.connect(f); b.connect(f); f.connect(g); g.connect(master);
+    g.gain.linearRampToValueAtTime(0.035, ctx.currentTime + 1.2);
+    a.start(); b.start();
+    drone = { a, b, g };
+  }
+  function stopDrone() {
+    if (!drone) return;
+    try { drone.a.stop(); drone.b.stop(); } catch (e) { /* already stopped */ }
+    drone = null;
+  }
+  /** Stop every live voice (optionally keeping one tag, e.g. the end jingle). */
+  function stopAll(keepTag) {
+    live.forEach(n => { if (n._tag !== keepTag) { try { n.stop(); } catch (e) { /* ignore */ } live.delete(n); } });
+    stopDrone();
+  }
+  function setMuted(m) { muted = m; if (master && ctx) master.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.02); }
+  function suspend() { if (ctx && ctx.state === 'running') ctx.suspend(); }
+  function resume() { if (ctx && ctx.state === 'suspended') ctx.resume(); }
+  return { init, sfx, startDrone, stopDrone, stopAll, setMuted, isMuted: () => muted, suspend, resume, liveCount: () => live.size };
+})();
