@@ -190,3 +190,91 @@ const COL = {
 };
 const FONT = '"Segoe UI","Trebuchet MS",Tahoma,sans-serif';
 const MONO = 'Consolas,"Courier New",monospace';
+
+/* =====================================================================
+   2. LEVEL DEFINITIONS
+   Map legend: # wall · . floor · = elevated ledge · ~ water · 1/2 lane tile
+   v pit · C plasma conduit · S/s sextant assembly 1/2 · E exit gate
+   P player start · T energy token on a ledge
+   Coordinates in level data are tile units (0.5 = tile centre).
+   ===================================================================== */
+const LEVELS = [
+  {
+    id: 1, name: 'THE FIRST BEARING', tag: 'LEVEL 1',
+    map: [
+      '##############',
+      '#===.....~~==#',
+      '#=.......~~.C#',
+      '#=.......~~..#',
+      '#P.......11..#',
+      '#=.....S.~~..#',
+      '#=.......~~.C#',
+      '#===.....~~=.E',
+      '##############'
+    ],
+    safety: 100, maxSafety: 100, tolerance: 5,
+    shoalDamage: 20, surgeDamage: 25,
+    lanesLock: false,            // Level 1 lanes may be deactivated and realigned
+    hazardsAfterLane: true,      // shoals move & surges cycle only after the lane is charted
+    tutorial: true,
+    assemblies: [
+      { label: 'ASSEMBLY α', short: 'α', lane: 1, targets: [30, 60, 90], start: [0, 120, 165],
+        mirrors: [[7.5, 2.5], [8.5, 2.5], [8.5, 3.55]], beamEnd: [9.05, 4.5] }
+    ],
+    shoals: [
+      { mode: 'pingpong', path: [[9.5, 1.5], [9.5, 7.5]], speed: 52, phase: 0.62, r: 19, lane: 1 },
+      { mode: 'pingpong', path: [[10.5, 7.5], [10.5, 1.5]], speed: 52, phase: 0.60, r: 19, lane: 1 }
+    ],
+    surges: [
+      { tiles: [[11, 5], [12, 5], [11, 6]], conduit: [12, 6], off: 3.4, warn: 1.1, on: 1.6, offset: 0 },
+      { tiles: [[11, 1], [12, 1], [11, 2]], conduit: [12, 2], off: 3.4, warn: 1.1, on: 1.6, offset: 2.4 }
+    ],
+    winds: [],
+    tokensRequired: 0,
+    zones: [[0, 3, 'Entrance Ledges'], [4, 8, 'Sextant Deck'], [9, 10, 'Sea Channel'], [11, 13, 'Destination Platform']]
+  },
+  {
+    id: 2, name: 'SPLIT HORIZON', tag: 'LEVEL 2',
+    map: [
+      '##############',
+      '#T=v~~T=v~~=C#',
+      '#===~~===~~..#',
+      '#...11...~~..#',
+      '#.S.~~Cs.~~..#',
+      '#P..~~...22..#',
+      '#...~~...~~.C#',
+      '#==.~~v=T~~..E',
+      '##############'
+    ],
+    safety: 100, maxSafety: 100, tolerance: 3,
+    shoalDamage: 20, surgeDamage: 25,
+    lanesLock: true,             // once charted, a lane stays active
+    hazardsAfterLane: false,     // everything is live from the start
+    tutorial: false,
+    assemblies: [
+      { label: 'ASSEMBLY α', short: 'α', lane: 1, targets: [30, 60, 90], start: [95, 10, 170],
+        mirrors: [[2.5, 2.6], [3.6, 2.6], [3.6, 3.5]], beamEnd: [4.05, 3.5] },
+      { label: 'ASSEMBLY β', short: 'β', lane: 2, targets: [45, 90, 135], start: [0, 20, 60],
+        mirrors: [[7.5, 6.45], [8.5, 6.45], [8.55, 5.5]], beamEnd: [9.05, 5.5] }
+    ],
+    shoals: [
+      { mode: 'pingpong', path: [[4.5, 1.5], [4.5, 7.5]], speed: 92, phase: 0.0, r: 19, lane: 1 },
+      { mode: 'pingpong', path: [[5.5, 7.5], [5.5, 1.5]], speed: 92, phase: 0.08, r: 19, lane: 1 },
+      { mode: 'sine', path: [[9.5, 1.5], [9.5, 7.5]], period: 5.4, phase: 0.0, r: 19, lane: 2 },
+      { mode: 'sine', path: [[10.5, 7.5], [10.5, 1.5]], period: 5.4, phase: 0.12, r: 19, lane: 2 }
+    ],
+    surges: [
+      { tiles: [[7, 2], [8, 2], [7, 3], [8, 3]], conduit: [6, 4], off: 2.2, warn: 0.8, on: 1.2, offset: 0.4 },
+      { tiles: [[11, 6], [11, 7], [12, 7]], conduit: [12, 6], off: 2.2, warn: 0.8, on: 1.2, offset: 1.7 },
+      { tiles: [[11, 1], [11, 2], [12, 2]], conduit: [12, 1], off: 2.2, warn: 0.8, on: 1.2, offset: 2.9 }
+    ],
+    // Wind: rect [c, r, w, h] in tiles, dir, cycle P, warn, gust durations, start delay, push strength
+    winds: [
+      { rect: [1, 1, 3, 2], dir: [1, 0], P: 10, warn: 1.6, gust: 1.7, start: 0, push: 70 },
+      { rect: [6, 1, 3, 2], dir: [1, 0], P: 9, warn: 1.6, gust: 1.7, start: 6, push: 34 },
+      { rect: [6, 7, 3, 1], dir: [-1, 0], P: 11, warn: 1.6, gust: 1.7, start: 4, push: 34 }
+    ],
+    tokensRequired: 1,
+    zones: [[0, 3, 'Western Relay Deck'], [4, 5, 'Lane 1 Channel'], [6, 8, 'Central Platform'], [9, 10, 'Lane 2 Channel'], [11, 13, 'Eastern Gate Deck']]
+  }
+];
